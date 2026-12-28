@@ -12,7 +12,7 @@ stages {
 
     stage('Checkout') {
         steps {
-            echo 'Checking out Django application'
+            echo 'Checking out Django application from main branch'
             checkout scm
         }
     }
@@ -55,10 +55,6 @@ stages {
 
     stage('Docker Image Push to Docker Hub') {
 
-        when {
-            branch 'main'
-        }
-
         steps {
             echo 'Authenticating with Docker Hub'
 
@@ -97,10 +93,6 @@ stages {
 
     stage('Deploy Django Application to EC2') {
 
-        when {
-            branch 'main'
-        }
-
         steps {
             echo 'Deploying Django application to EC2'
 
@@ -129,15 +121,15 @@ stages {
 
 post {
     success {
-        echo 'Pipeline completed successfully!'
+        echo 'Main branch CI/CD pipeline completed successfully!'
     }
 
     failure {
-        echo 'Pipeline failed. Check Jenkins console output.'
+        echo 'Main branch CI/CD pipeline failed. Check Jenkins console output.'
     }
 
     always {
-        echo 'Pipeline execution completed.'
+        echo 'Main branch pipeline execution completed.'
     }
 }
 
