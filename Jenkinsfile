@@ -8,12 +8,25 @@ options {
     timeout(time: 30, unit: 'MINUTES')
 }
 
+environment {
+    DOCKER_IMAGE = 'omkarkhamkar/django-cicd-demo'
+    EC2_HOST = 'ubuntu@98.81.162.199'
+    CONTAINER_NAME = 'django-task-manager'
+}
+
 stages {
 
     stage('Checkout') {
         steps {
             echo 'Checking out Django application from main branch'
             checkout scm
+
+            script {
+                env.IMAGE_TAG = sh(
+                    script: 'git rev-parse --short=12 HEAD',
+                    returnStdout: true
+                ).trim()
+            }
         }
     }
 
@@ -70,23 +83,19 @@ stages {
                     echo "$DOCKER_PASSWORD" | docker login \
                     -u "$DOCKER_USERNAME" \
                     --password-stdin
-                '''
 
-                echo 'Tagging Docker image'
-
-                sh '''
                     docker tag django-task-manager:latest \
-                    omkarkhamkar/django-cicd-demo:latest
+                    $DOCKER_IMAGE:$IMAGE_TAG
+
+                    docker tag django-task-manager:latest \
+                    $DOCKER_IMAGE:latest
+
+                    docker push $DOCKER_IMAGE:$IMAGE_TAG
+
+                    docker push $DOCKER_IMAGE:latest
+
+                    docker logout
                 '''
-
-                echo 'Pushing Docker image to Docker Hub'
-
-                sh '''
-                    docker push \
-                    omkarkhamkar/django-cicd-demo:latest
-                '''
-
-                sh 'docker logout'
             }
         }
     }
@@ -100,19 +109,123 @@ stages {
 
                 sh '''
                     ssh -o StrictHostKeyChecking=accept-new \
-                    ubuntu@98.81.162.199 '
+                    $EC2_HOST \
+                    "IMAGE='$DOCKER_IMAGE:$IMAGE_TAG' CONTAINER='$CONTAINER_NAME' bash -s" <<'REMOTE'
 
-                        docker pull omkarkhamkar/django-cicd-demo:latest
+                    set -Eeuo pipefail
 
-                        docker rm -f django-task-manager || true
+                    echo "Getting previous deployed image"
 
-                        docker run -d \
-                        --name django-task-manager \
+                    PREVIOUS_IMAGE=""
+
+                    if docker inspect "$CONTAINER" >/dev/null 2>&1; then
+                        PREVIOUS_IMAGE=$(docker inspect \
+                            --format '{{.Config.Image}}' "$CONTAINER")
+                    fi
+
+                    echo "Previous image: $PREVIOUS_IMAGE"
+
+                    echo "Pulling new image"
+
+                    docker pull "$IMAGE"
+
+                    echo "Stopping previous container"
+
+                    docker rm -f "$CONTAINER" || true
+
+                    echo "Starting new application"
+
+                    docker run -d \
+                        --name "$CONTAINER" \
                         --restart unless-stopped \
                         -p 8000:8000 \
-                        omkarkhamkar/django-cicd-demo:latest
+                        "$IMAGE"
 
-                    '
+                    echo "Checking application health"
+
+                    HEALTHY=false
+
+                    for i in $(seq 1 30); do
+
+                        if docker exec "$CONTAINER" python -c \
+                            "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)" \
+                            >/dev/null 2>&1; then
+
+                            HEALTHY=true
+                            break
+                        fi
+
+                        echo "Waiting for Django application... attempt $i"
+
+                        sleep 2
+                    done
+
+                    if [ "$HEALTHY" = "true" ]; then
+
+                        echo "New deployment successful!"
+
+                    else
+
+                        echo "New deployment failed!"
+
+                        docker logs "$CONTAINER" || true
+
+                        docker rm -f "$CONTAINER" || true
+
+                        if [ -n "$PREVIOUS_IMAGE" ]; then
+
+                            echo "Starting rollback to previous version"
+
+                            docker run -d \
+                                --name "$CONTAINER" \
+                                --restart unless-stopped \
+                                -p 8000:8000 \
+                                "$PREVIOUS_IMAGE"
+
+                            echo "Verifying rollback"
+
+                            ROLLBACK_OK=false
+
+                            for i in $(seq 1 30); do
+
+                                if docker exec "$CONTAINER" python -c \
+                                    "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)" \
+                                    >/dev/null 2>&1; then
+
+                                    ROLLBACK_OK=true
+                                    break
+                                fi
+
+                                sleep 2
+                            done
+
+                            if [ "$ROLLBACK_OK" = "true" ]; then
+
+                                echo "Rollback successful!"
+
+                            else
+
+                                echo "CRITICAL: Rollback failed!"
+
+                                docker logs "$CONTAINER" || true
+
+                            fi
+
+                        else
+
+                            echo "No previous version available for rollback"
+
+                        fi
+
+                        exit 1
+
+                    fi
+
+                    echo "Final container status"
+
+                    docker ps --filter "name=$CONTAINER"
+
+                    REMOTE
                 '''
             }
         }
