@@ -1,5 +1,3 @@
-pipeline {
-
 agent any
 
 options {
@@ -94,6 +92,37 @@ stages {
             }
         }
     }
+
+    stage('Deploy Django Application to EC2') {
+
+        when {
+            branch 'main'
+        }
+
+        steps {
+            echo 'Deploying Django application to EC2'
+
+            sshagent(credentials: ['django-ec2-ssh']) {
+
+                sh '''
+                    ssh -o StrictHostKeyChecking=accept-new \
+                    ubuntu@98.81.162.199 '
+
+                        docker pull omkarkhamkar/django-cicd-demo:latest
+
+                        docker rm -f django-task-manager || true
+
+                        docker run -d \
+                        --name django-task-manager \
+                        --restart unless-stopped \
+                        -p 8000:8000 \
+                        omkarkhamkar/django-cicd-demo:latest
+
+                    '
+                '''
+            }
+        }
+    }
 }
 
 post {
@@ -108,7 +137,4 @@ post {
     always {
         echo 'Pipeline execution completed.'
     }
-}
-
-
 }
