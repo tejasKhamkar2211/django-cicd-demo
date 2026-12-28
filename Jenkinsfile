@@ -1,3 +1,5 @@
+pipeline {
+
 agent any
 
 options {
@@ -137,4 +139,7 @@ post {
     always {
         echo 'Pipeline execution completed.'
     }
+}
+
+
 }
